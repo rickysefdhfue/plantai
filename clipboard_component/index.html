@@ -1,0 +1,101 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+html,body{margin:0;padding:0;font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;color:#1f2937;background:transparent}
+#wrap{padding:2px}
+#zone{border:2px dashed #16a34a;border-radius:14px;padding:18px 14px;text-align:center;background:#f4f8f5;
+      outline:none;cursor:text;min-height:64px}
+#zone:focus{border-style:solid;box-shadow:0 0 0 3px #bbf7d0;background:#ecfdf3}
+#hint{font-weight:700;color:#14532d;font-size:15px}
+#msg{font-size:13px;color:#52665a;margin-top:6px}
+#msg.ok{color:#166534;font-weight:600}
+#msg.err{color:#991b1b;font-weight:600}
+#row{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}
+button{background:#16a34a;color:#fff;border:0;border-radius:10px;padding:9px 16px;font-weight:700;cursor:pointer;font-size:14px}
+button:hover{background:#15803d}
+#thumb{display:none;height:56px;border-radius:8px;border:1px solid #d6e4db}
+</style></head>
+<body><div id="wrap">
+  <div id="zone" contenteditable="true" spellcheck="false" tabindex="0" role="textbox" aria-label="Paste image here">
+    <div id="hint">📋 Click here, then press Ctrl+V (Cmd+V on Mac)</div>
+    <div id="msg">Paste a copied image or a screenshot</div>
+  </div>
+  <div id="row"><button id="btn" type="button">Paste from clipboard</button><img id="thumb" alt="last pasted image"></div>
+</div>
+<script>
+// Streamlit component protocol: every field sits at the TOP LEVEL of the message.
+function post(type, payload){
+  window.parent.postMessage(Object.assign({isStreamlitMessage:true, type:type}, payload || {}), "*");
+}
+function setHeight(){ post("streamlit:setFrameHeight", {height: document.getElementById("wrap").scrollHeight + 8}); }
+function setValue(v){ post("streamlit:setComponentValue", {value: v, dataType: "json"}); }
+
+const zone=document.getElementById("zone"), msg=document.getElementById("msg"),
+      btn=document.getElementById("btn"), thumb=document.getElementById("thumb");
+
+function say(text, cls){ msg.textContent=text; msg.className=cls||""; setHeight(); }
+
+function blobToDataURL(blob){
+  return new Promise((res,rej)=>{const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=()=>rej(r.error); r.readAsDataURL(blob);});
+}
+function shrink(url, maxSide){
+  return new Promise(res=>{
+    const img=new Image();
+    img.onload=()=>{
+      const m=Math.max(img.width,img.height);
+      if(m<=maxSide){res(url);return;}
+      const s=maxSide/m, c=document.createElement("canvas");
+      c.width=Math.round(img.width*s); c.height=Math.round(img.height*s);
+      c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+      res(c.toDataURL("image/jpeg",0.92));
+    };
+    img.onerror=()=>res(url);
+    img.src=url;
+  });
+}
+async function sendBlob(blob, name){
+  if(!blob || !blob.type || !blob.type.startsWith("image/")){ say("That is not an image.","err"); return; }
+  try{
+    const url=await shrink(await blobToDataURL(blob), 2000);
+    thumb.src=url; thumb.style.display="inline-block";
+    const id=Date.now()+"-"+Math.random().toString(36).slice(2,8);
+    setValue({id:id, name:name||("pasted-"+id+".png"), data:url});
+    say("✓ Image received. Scroll down to see the preview.","ok");
+  }catch(e){ say("Could not read that image: "+e,"err"); }
+}
+
+// Ctrl+V / Cmd+V (works in Chrome, Edge, Safari and Firefox because the box is contenteditable)
+document.addEventListener("paste", function(e){
+  const cd=e.clipboardData; if(!cd) return;
+  let f=[...(cd.files||[])].find(x=>x.type && x.type.startsWith("image/"));
+  if(!f){ const it=[...(cd.items||[])].find(i=>i.kind==="file" && i.type.startsWith("image/")); if(it) f=it.getAsFile(); }
+  e.preventDefault();
+  if(!f){ say("No image on the clipboard. Copy an image or take a screenshot, then try again.","err"); return; }
+  sendBlob(f, f.name);
+});
+// keep the box from being edited as text
+zone.addEventListener("keydown", e=>{ if(!(e.ctrlKey||e.metaKey)) e.preventDefault(); });
+zone.addEventListener("beforeinput", e=>e.preventDefault());
+zone.addEventListener("drop", e=>e.preventDefault());
+
+// Button: Clipboard API (Chrome/Edge/Safari; needs localhost or HTTPS)
+btn.addEventListener("click", async function(){
+  if(!navigator.clipboard || !navigator.clipboard.read){
+    say("This browser cannot read the clipboard from a button. Click the box and press Ctrl+V instead.","err"); return;
+  }
+  try{
+    const items=await navigator.clipboard.read();
+    for(const it of items){
+      const t=it.types.find(x=>x.startsWith("image/"));
+      if(t){ await sendBlob(await it.getType(t), "clipboard."+t.split("/")[1]); return; }
+    }
+    say("No image found on the clipboard.","err");
+  }catch(err){
+    say("Clipboard access was blocked ("+(err.name||"error")+"). Click the box and press Ctrl+V instead.","err");
+  }
+});
+
+post("streamlit:componentReady", {apiVersion: 1});
+setHeight();
+if(window.ResizeObserver){ new ResizeObserver(setHeight).observe(document.getElementById("wrap")); }
+</script></body></html>
