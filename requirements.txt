@@ -7,3 +7,4 @@ Pillow==11.0.0
 plotly==5.24.1
 grad-cam==1.5.5
 open_clip_torch==2.29.0
+grad-cam
