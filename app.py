@@ -359,23 +359,79 @@ def gradcam_panel(item):
         from pytorch_grad_cam import GradCAM
         from pytorch_grad_cam.utils.image import show_cam_on_image
         from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
-    except ImportError:
-        st.info("Install grad-cam (`pip install grad-cam`) to enable this view.")
+
+    except ImportError as exc:
+        st.error(f"Grad-CAM dependency missing: {exc}")
+        st.info("Add grad-cam to requirements.txt and reboot the app.")
         return
+
     try:
         models = load_models()
         cols = st.columns(3)
+
         for col, mn in zip(cols, MODEL_PATHS):
             clf = models[mn]
-            layer = clf.model.layer4[-1] if mn == "ResNet-50" else clf.model.features[-1]
-            tensor = clf.transform(item["image"]).unsqueeze(0).to(clf.device)
-            mask = GradCAM(model=clf.model, target_layers=[layer])(
-                input_tensor=tensor, targets=[ClassifierOutputTarget(CLASS_NAMES.index(item["preds"][mn]))])[0]
-            rgb = np.asarray(item["image"].resize((tensor.shape[-1], tensor.shape[-2]))).astype(np.float32) / 255
+            model = clf.model
+            model.eval()
+
+            if mn == "ResNet-50":
+                target_layers = [model.layer4[-1]]
+            else:
+                target_layers = [model.features[-1]]
+
+            input_tensor = (
+                clf.transform(item["image"])
+                .unsqueeze(0)
+                .to(clf.device)
+            )
+
+            predicted_class = CLASS_NAMES.index(
+                item["preds"][mn]
+            )
+
+            targets = [
+                ClassifierOutputTarget(predicted_class)
+            ]
+
+            # Grad-CAM requires gradients
+            with torch.enable_grad():
+                cam = GradCAM(
+                    model=model,
+                    target_layers=target_layers
+                )
+
+                grayscale_cam = cam(
+                    input_tensor=input_tensor,
+                    targets=targets
+                )[0]
+
+            image_resized = item["image"].resize(
+                (
+                    input_tensor.shape[-1],
+                    input_tensor.shape[-2]
+                )
+            )
+
+            rgb_img = (
+                np.asarray(image_resized)
+                .astype(np.float32) / 255.0
+            )
+
+            visualization = show_cam_on_image(
+                rgb_img,
+                grayscale_cam,
+                use_rgb=True
+            )
+
             with col:
-                st.image(show_cam_on_image(rgb, mask, use_rgb=True), caption=mn, use_container_width=True)
+                st.image(
+                    visualization,
+                    caption=f"{mn} Grad-CAM",
+                    use_container_width=True
+                )
+
     except Exception as exc:
-        st.warning(f"Grad-CAM could not be generated: {exc}")
+        st.error(f"Grad-CAM generation failed: {exc}")
 
 
 def render_item(item):
